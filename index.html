@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Se när elen är billigast idag och när du ska starta disk, tvätt eller laddning.">
+  <title>Elprisverktyget – när är elen billigast?</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="src/main.js"></script>
+</head>
+<body>
+  <main class="page">
+    <header>
+      <h1>När är elen billigast?</h1>
+      <p class="lead">Välj elområde och hur länge apparaten ska gå, så räknar vi ut när det är billigast att starta.</p>
+    </header>
+
+    <form id="selection" class="controls">
+      <label class="field">
+        <span>Elområde</span>
+        <select id="area" name="area">
+          <option value="">Välj elområde</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Körtid</span>
+        <select id="duration" name="duration"></select>
+      </label>
+    </form>
+
+    <section id="result" class="result" aria-live="polite">
+      <noscript><p class="result-detail">Sidan behöver JavaScript för att visa elpriserna.</p></noscript>
+    </section>
+
+    <section id="chart-section" class="chart-section" aria-labelledby="chart-heading" hidden>
+      <h2 id="chart-heading">Spotpris per timme (öre/kWh)</h2>
+      <div id="chart" class="chart" role="list"></div>
+      <ul class="legend">
+        <li><span class="swatch swatch-cheapest"></span>Billigaste perioden</li>
+        <li><span class="swatch swatch-normal"></span>Kommande timmar</li>
+        <li><span class="swatch swatch-past"></span>Passerad tid</li>
+      </ul>
+      <p id="tomorrow-status" class="note"></p>
+    </section>
+
+    <footer class="footer">
+      <p>Spotpris exklusive moms, nätavgift och elhandlarens påslag.
+        Prisdata från <a href="https://www.elprisetjustnu.se">Elpriset just nu.se</a>.</p>
+    </footer>
+  </main>
+</body>
+</html>

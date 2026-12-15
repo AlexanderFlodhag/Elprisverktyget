@@ -1,0 +1,61 @@
+import { PRICE_AREAS } from './prices.js';
+
+const BASE_URL = 'https://www.elprisetjustnu.se/api/v1/prices';
+const HTTP_NOT_FOUND = 404;
+
+/** An error whose message can be shown to the user as it is. */
+export class PriceApiError extends Error {
+  /**
+   * @param {string} message User-facing message in Swedish.
+   * @param {{ cause?: unknown }} [options]
+   */
+  constructor(message, options) {
+    super(message, options);
+    this.name = 'PriceApiError';
+  }
+}
+
+/**
+ * Builds the API URL for one day's prices in one price area.
+ * @param {{ year: number, month: number, day: number }} date
+ * @param {string} area One of PRICE_AREAS.
+ * @returns {string}
+ * @throws {RangeError} If the area is unknown.
+ */
+export function buildPriceUrl({ year, month, day }, area) {
+  if (!PRICE_AREAS.includes(area)) {
+    throw new RangeError(`Unknown price area: ${area}`);
+  }
+  return `${BASE_URL}/${year}/${pad(month)}-${pad(day)}_${area}.json`;
+}
+
+function pad(value) {
+  return String(value).padStart(2, '0');
+}
+
+/**
+ * Fetches one day's raw price list.
+ * @param {{ year: number, month: number, day: number }} date
+ * @param {string} area One of PRICE_AREAS.
+ * @param {typeof fetch} [fetchFn] Injected in tests.
+ * @returns {Promise<Array<object> | null>} Null if the day is not published yet.
+ * @throws {PriceApiError} On network errors, unexpected status codes or invalid JSON.
+ */
+export async function fetchDayPrices(date, area, fetchFn = globalThis.fetch) {
+  const url = buildPriceUrl(date, area);
+  const response = await fetchFn(url).catch((error) => {
+    throw new PriceApiError(
+      'Kunde inte hämta elpriserna. Kontrollera din internetanslutning och försök igen.',
+      { cause: error },
+    );
+  });
+  if (response.status === HTTP_NOT_FOUND) {
+    return null;
+  }
+  if (!response.ok) {
+    throw new PriceApiError(`Prisservern svarade med ett fel (${response.status}). Försök igen om en stund.`);
+  }
+  return response.json().catch((error) => {
+    throw new PriceApiError('Prisdatan från servern kunde inte läsas. Försök igen om en stund.', { cause: error });
+  });
+}
