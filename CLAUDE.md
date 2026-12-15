@@ -13,7 +13,8 @@ Scope: ~5 hours of work in total. Keep it small. One working core feature beats 
 * Plain HTML, CSS and JavaScript (ES modules). No framework, no build step.
 * Price data from the elprisetjustnu.se API (free, no API key, callable from the browser).
 * Node's built-in test runner (`node --test`). No test dependencies.
-* GitHub Pages, deployed via GitHub Actions on push to `main`.
+* GitHub Pages, deployed via GitHub Actions on push to `main`. Only `index.html`, `style.css` and `src/` are published: the deploy job copies them into a temporary `_site/` folder. A new file or folder the browser needs must be added to that copy step.
+* Actions in the workflow are pinned to full commit SHAs (with the version as a comment). Dependabot keeps them up to date.
 
 ### Data source
 
@@ -69,8 +70,10 @@ https://www.elprisetjustnu.se/api/v1/prices/{YYYY}/{MM}-{DD}_{SE1|SE2|SE3|SE4}.j
 │   └── render.js       # All DOM updates
 ├── test/
 │   └── prices.test.js
-├── .github/workflows/
-│   └── deploy.yml      # Run tests, deploy to GitHub Pages
+├── .github/
+│   ├── dependabot.yml  # Weekly updates of the pinned actions
+│   └── workflows/
+│       └── deploy.yml  # Run tests, deploy index.html, style.css and src/ to GitHub Pages
 └── README.md
 ```
 
