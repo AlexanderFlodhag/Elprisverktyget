@@ -1,12 +1,8 @@
-import {
-  formatDay,
-  formatDuration,
-  formatOre,
-  formatTime,
-  isSameStockholmDay,
-  overlaps,
-  TOMORROW_STATUS,
-} from './prices.js';
+import { formatDay, formatDuration, formatOre, formatTime, TOMORROW_STATUS } from './prices.js';
+
+/** @typedef {import('./prices.js').PriceInterval} PriceInterval */
+/** @typedef {import('./prices.js').PriceWindow} PriceWindow */
+/** @typedef {import('./prices.js').TomorrowStatus} TomorrowStatus */
 
 const AREA_NAMES = {
   SE1: 'Luleå',
@@ -14,9 +10,6 @@ const AREA_NAMES = {
   SE3: 'Stockholm',
   SE4: 'Malmö',
 };
-
-const HOUR_LABEL_EVERY = 3;
-const MIN_BAR_RATIO = 0.02;
 
 function byId(id) {
   return document.getElementById(id);
@@ -113,21 +106,22 @@ export function renderError(message) {
 
 /**
  * Shows the cheapest start time, or why there is none.
- * @param {{ start: Date, end: Date, averageOre: number } | null} cheapest
- * @param {{ durationMinutes: number, tomorrowStatus: string, now: Date }} context
+ * @param {PriceWindow | null} cheapestWindow
+ * @param {{ durationMinutes: number, tomorrowStatus: TomorrowStatus, now: Date }} context
  */
-export function renderCheapestWindow(cheapest, { durationMinutes, tomorrowStatus, now }) {
-  if (cheapest === null) {
+export function renderCheapestWindow(cheapestWindow, { durationMinutes, tomorrowStatus, now }) {
+  if (cheapestWindow === null) {
     showResult(createElement('p', 'result-detail', noWindowMessage(durationMinutes, tomorrowStatus)));
     return;
   }
+  const { start, end, averageOre } = cheapestWindow;
   showResult(
     createElement('p', 'result-label', `Billigast att starta (${formatDuration(durationMinutes)})`),
-    createElement('p', 'result-time', `${capitalize(formatDay(cheapest.start, now))} kl ${formatTime(cheapest.start)}`),
+    createElement('p', 'result-time', `${capitalize(formatDay(start, now))} kl ${formatTime(start)}`),
     createElement(
       'p',
       'result-detail',
-      `Snitt ${formatOre(cheapest.averageOre)} öre/kWh · klar ${formatDay(cheapest.end, now)} kl ${formatTime(cheapest.end)}`,
+      `Snitt ${formatOre(averageOre)} öre/kWh · klar ${formatDay(end, now)} kl ${formatTime(end)}`,
     ),
   );
 }
@@ -154,26 +148,22 @@ function capitalize(text) {
 }
 
 /**
- * Draws one bar per hour, marking past hours and the cheapest window.
- * @param {Array<{ start: Date, end: Date, orePerKwh: number }>} hours
- * @param {{ start: Date, end: Date } | null} cheapest
- * @param {Date} now
+ * Draws the price chart from bars described by toChartBars.
+ * @param {ReturnType<typeof import('./prices.js').toChartBars>} bars
  */
-export function renderPriceChart(hours, cheapest, now) {
-  const maxOre = Math.max(0, ...hours.map((hour) => hour.orePerKwh));
-  const bars = hours.map((hour, index) => createBar(hour, {
-    maxOre,
-    isPast: hour.end <= now,
-    isCheapest: cheapest !== null && overlaps(hour, cheapest),
-    isNewDay: index > 0 && !isSameStockholmDay(hour.start, hours[index - 1].start),
-    showLabel: index % HOUR_LABEL_EVERY === 0,
-  }));
-  byId('chart').replaceChildren(...bars);
+export function renderPriceChart(bars) {
+  byId('chart').replaceChildren(...bars.map(createBar));
   byId('chart-section').hidden = false;
 }
 
-function createBar(hour, { maxOre, isPast, isCheapest, isNewDay, showLabel }) {
-  const label = `kl ${formatTime(hour.start)}–${formatTime(hour.end)}: ${formatOre(hour.orePerKwh)} öre/kWh`;
+function createBar(bar) {
+  const column = createBarColumn(bar);
+  column.append(createBarFill(bar.heightRatio), createElement('span', 'bar-label', bar.hourLabel));
+  return column;
+}
+
+function createBarColumn({ interval, isPast, isCheapest, isNewDay }) {
+  const label = describeInterval(interval);
   const column = createElement('div', 'bar-column');
   column.classList.toggle('is-past', isPast);
   column.classList.toggle('is-cheapest', isCheapest);
@@ -181,24 +171,22 @@ function createBar(hour, { maxOre, isPast, isCheapest, isNewDay, showLabel }) {
   column.title = label;
   column.setAttribute('role', 'listitem');
   column.setAttribute('aria-label', label);
-
-  const bar = createElement('div', 'bar');
-  bar.style.setProperty('--ratio', String(barRatio(hour.orePerKwh, maxOre)));
-  const hourLabel = createElement('span', 'bar-label', showLabel ? formatTime(hour.start).slice(0, 2) : '');
-  column.append(bar, hourLabel);
   return column;
 }
 
-function barRatio(orePerKwh, maxOre) {
-  if (maxOre <= 0) {
-    return MIN_BAR_RATIO;
-  }
-  return Math.max(MIN_BAR_RATIO, orePerKwh / maxOre);
+function describeInterval({ start, end, orePerKwh }) {
+  return `kl ${formatTime(start)}–${formatTime(end)}: ${formatOre(orePerKwh)} öre/kWh`;
+}
+
+function createBarFill(heightRatio) {
+  const fill = createElement('div', 'bar');
+  fill.style.setProperty('--ratio', String(heightRatio));
+  return fill;
 }
 
 /**
  * Tells the user whether tomorrow's prices are included, pending or failed.
- * @param {string} status One of TOMORROW_STATUS.
+ * @param {TomorrowStatus} status
  */
 export function renderTomorrowStatus(status) {
   byId('tomorrow-status').textContent = TOMORROW_STATUS_MESSAGES[status];

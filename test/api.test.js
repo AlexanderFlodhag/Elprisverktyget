@@ -60,4 +60,23 @@ describe('fetchDayPrices', () => {
     const badJson = async () => fakeResponse(200, new SyntaxError('Unexpected token'));
     await assert.rejects(fetchDayPrices(DATE, 'SE2', badJson), PriceApiError);
   });
+
+  test('passes an abort signal to fetch', async () => {
+    const signals = [];
+    await fetchDayPrices(DATE, 'SE2', async (url, options) => {
+      signals.push(options?.signal);
+      return fakeResponse(200, []);
+    });
+    assert.ok(signals[0] instanceof AbortSignal);
+  });
+
+  test('throws PriceApiError with a timeout message when the server does not answer', async () => {
+    const hangingFetch = (url, { signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason));
+    });
+    await assert.rejects(
+      fetchDayPrices(DATE, 'SE2', hangingFetch, 10),
+      (error) => error instanceof PriceApiError && /i tid/.test(error.message),
+    );
+  });
 });

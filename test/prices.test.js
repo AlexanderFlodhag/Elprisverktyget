@@ -5,6 +5,7 @@ import {
   findCheapestWindow,
   formatDay,
   formatDuration,
+  formatHour,
   formatOre,
   formatTime,
   isSameStockholmDay,
@@ -13,6 +14,7 @@ import {
   normalizeIntervals,
   overlaps,
   stockholmDate,
+  toChartBars,
 } from '../src/prices.js';
 
 const QUARTER_MS = 15 * 60 * 1000;
@@ -223,6 +225,7 @@ describe('findCheapestWindow', () => {
     assert.throws(() => findCheapestWindow([], 0, WINTER_MORNING), RangeError);
     assert.throws(() => findCheapestWindow([], -15, WINTER_MORNING), RangeError);
     assert.throws(() => findCheapestWindow([], Number.NaN, WINTER_MORNING), RangeError);
+    assert.throws(() => findCheapestWindow([], Number.POSITIVE_INFINITY, WINTER_MORNING), RangeError);
   });
 });
 
@@ -268,6 +271,58 @@ describe('aggregateHourly', () => {
   });
 });
 
+describe('toChartBars', () => {
+  const hourly = (startIso, sekPrices) => aggregateHourly(normalizeIntervals(
+    sekPrices.map((sek, index) => ({
+      time_start: new Date(Date.parse(startIso) + index * 60 * 60 * 1000).toISOString(),
+      time_end: new Date(Date.parse(startIso) + (index + 1) * 60 * 60 * 1000).toISOString(),
+      SEK_per_kWh: sek,
+    })),
+  ));
+
+  test('returns an empty list for empty data', () => {
+    assert.deepEqual(toChartBars([], null, WINTER_MORNING), []);
+  });
+
+  test('marks past hours and the cheapest window', () => {
+    // 00:00–04:00 local time, now is 01:30, cheapest window 02:00–03:00.
+    const hours = hourly(WINTER_MIDNIGHT, [1, 1, 0.1, 1]);
+    const now = new Date('2026-12-14T00:30:00Z');
+    const cheapestWindow = { start: hours[2].start, end: hours[2].end, averageOre: 10 };
+
+    const bars = toChartBars(hours, cheapestWindow, now);
+
+    assert.deepEqual(bars.map((bar) => bar.isPast), [true, false, false, false]);
+    assert.deepEqual(bars.map((bar) => bar.isCheapest), [false, false, true, false]);
+  });
+
+  test('marks no bar as cheapest when there is no window', () => {
+    const bars = toChartBars(hourly(WINTER_MIDNIGHT, [1, 2]), null, WINTER_MORNING);
+    assert.ok(bars.every((bar) => !bar.isCheapest));
+  });
+
+  test('marks the first hour of a new Swedish day', () => {
+    // 22:00–02:00 local time.
+    const bars = toChartBars(hourly('2026-12-14T21:00:00Z', [1, 1, 1, 1]), null, WINTER_MORNING);
+    assert.deepEqual(bars.map((bar) => bar.isNewDay), [false, false, true, false]);
+  });
+
+  test('scales heights to the most expensive hour, with a visible minimum', () => {
+    const bars = toChartBars(hourly(WINTER_MIDNIGHT, [2, 1, 0, -0.5]), null, WINTER_MORNING);
+    assert.deepEqual(bars.map((bar) => bar.heightRatio), [1, 0.5, 0.02, 0.02]);
+  });
+
+  test('uses the minimum height when no price is positive', () => {
+    const bars = toChartBars(hourly(WINTER_MIDNIGHT, [0, -1]), null, WINTER_MORNING);
+    assert.deepEqual(bars.map((bar) => bar.heightRatio), [0.02, 0.02]);
+  });
+
+  test('labels every third hour with its Swedish clock hour', () => {
+    const bars = toChartBars(hourly(WINTER_MIDNIGHT, [1, 1, 1, 1, 1, 1, 1]), null, WINTER_MORNING);
+    assert.deepEqual(bars.map((bar) => bar.hourLabel), ['00', '', '', '03', '', '', '06']);
+  });
+});
+
 describe('dates', () => {
   test('stockholmDate uses Swedish time, not UTC', () => {
     assert.deepEqual(stockholmDate(new Date('2026-12-31T23:30:00Z')), { year: 2027, month: 1, day: 1 });
@@ -300,6 +355,11 @@ describe('formatting', () => {
     assert.equal(formatOre(48.5), '49');
     assert.equal(formatOre(-3.2), '-3');
     assert.equal(formatOre(-0.3), '0');
+  });
+
+  test('formatHour shows the Swedish clock hour', () => {
+    assert.equal(formatHour(new Date('2026-12-14T01:00:00Z')), '02');
+    assert.equal(formatHour(new Date('2026-07-01T22:30:00Z')), '00');
   });
 
   test('formatTime shows Swedish local time', () => {

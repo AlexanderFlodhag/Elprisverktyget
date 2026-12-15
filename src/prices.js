@@ -6,6 +6,14 @@ const ORE_PER_SEK = 100;
 /** Swedish electricity price areas, north to south. */
 export const PRICE_AREAS = ['SE1', 'SE2', 'SE3', 'SE4'];
 
+/** Lowest bar height in the chart, so zero and negative prices stay visible. */
+const MIN_BAR_RATIO = 0.02;
+const HOUR_LABEL_EVERY = 3;
+
+/** @typedef {{ start: Date, end: Date, orePerKwh: number }} PriceInterval */
+/** @typedef {{ start: Date, end: Date, averageOre: number }} PriceWindow */
+/** @typedef {'available' | 'pending' | 'failed'} TomorrowStatus */
+
 /** Whether tomorrow's prices are included, not published yet, or could not be fetched. */
 export const TOMORROW_STATUS = Object.freeze({
   AVAILABLE: 'available',
@@ -29,7 +37,12 @@ const TIME_FORMAT = new Intl.DateTimeFormat('sv-SE', {
   minute: '2-digit',
 });
 
-const DAY_FORMAT = new Intl.DateTimeFormat('sv-SE', {
+const HOUR_FORMAT = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: TIME_ZONE,
+  hour: '2-digit',
+});
+
+const DAY_FORMAT =new Intl.DateTimeFormat('sv-SE', {
   timeZone: TIME_ZONE,
   weekday: 'long',
   day: 'numeric',
@@ -61,15 +74,15 @@ export function nextDate({ year, month, day }) {
 /**
  * Converts raw API entries into intervals with Date objects and
  * prices in öre/kWh, sorted by start time.
- * @param {Array<{ time_start: string, time_end: string, SEK_per_kWh: number }>} raw
- * @returns {Array<{ start: Date, end: Date, orePerKwh: number }>}
+ * @param {Array<{ time_start: string, time_end: string, SEK_per_kWh: number }>} apiEntries
+ * @returns {PriceInterval[]}
  * @throws {TypeError} If the data is not an array or an entry is invalid.
  */
-export function normalizeIntervals(raw) {
-  if (!Array.isArray(raw)) {
+export function normalizeIntervals(apiEntries) {
+  if (!Array.isArray(apiEntries)) {
     throw new TypeError('Price data must be an array');
   }
-  return raw.map(toInterval).sort(byStart);
+  return apiEntries.map(toInterval).sort(byStart);
 }
 
 function toInterval(entry) {
@@ -92,65 +105,79 @@ function byStart(a, b) {
 
 /**
  * Combines today's and (if published) tomorrow's intervals into one list.
- * @param {Array<{ start: Date, end: Date, orePerKwh: number }>} today
- * @param {Array<{ start: Date, end: Date, orePerKwh: number }> | null} tomorrow
- * @returns {Array<{ start: Date, end: Date, orePerKwh: number }>}
+ * @param {PriceInterval[]} todayIntervals
+ * @param {PriceInterval[] | null} tomorrowIntervals
+ * @returns {PriceInterval[]}
  */
-export function mergeDays(today, tomorrow) {
-  return [...today, ...(tomorrow ?? [])].sort(byStart);
+export function mergeDays(todayIntervals, tomorrowIntervals) {
+  return [...todayIntervals, ...(tomorrowIntervals ?? [])].sort(byStart);
 }
 
 /**
  * Finds the continuous window of the given length with the lowest
  * time-weighted average price. Windows start on an interval boundary
  * that is not before `now`, and never span gaps in the data.
- * @param {Array<{ start: Date, end: Date, orePerKwh: number }>} intervals Sorted by start.
+ * @param {PriceInterval[]} intervals Sorted by start.
  * @param {number} durationMinutes
  * @param {Date} now
- * @returns {{ start: Date, end: Date, averageOre: number } | null} Null if no window fits.
+ * @returns {PriceWindow | null} Null if no window fits.
  * @throws {RangeError} If the duration is not a positive number.
  */
 export function findCheapestWindow(intervals, durationMinutes, now) {
-  if (!(durationMinutes > 0)) {
+  if (!isPositiveNumber(durationMinutes)) {
     throw new RangeError(`Duration must be positive, got ${durationMinutes}`);
   }
   const durationMs = durationMinutes * MS_PER_MINUTE;
-  return intervals.reduce((best, interval, index) => {
-    if (interval.start < now) {
-      return best;
-    }
-    const averageOre = windowAverage(intervals, index, durationMs);
-    if (averageOre === null || (best !== null && best.averageOre <= averageOre)) {
-      return best;
-    }
-    const end = new Date(interval.start.getTime() + durationMs);
-    return { start: interval.start, end, averageOre };
-  }, null);
+  return intervals
+    .map((interval, index) => (interval.start < now ? null : windowStartingAt(intervals, index, durationMs)))
+    .filter((window) => window !== null)
+    .reduce(cheaperWindow, null);
 }
 
-function windowAverage(intervals, startIndex, durationMs) {
-  const windowStart = intervals[startIndex].start.getTime();
-  const windowEnd = windowStart + durationMs;
-  let coveredUntil = windowStart;
-  let weightedSum = 0;
-  for (let index = startIndex; index < intervals.length && coveredUntil < windowEnd; index += 1) {
-    const interval = intervals[index];
-    if (interval.start.getTime() !== coveredUntil) {
-      return null;
-    }
-    const segmentEnd = Math.min(interval.end.getTime(), windowEnd);
-    weightedSum += (segmentEnd - coveredUntil) * interval.orePerKwh;
-    coveredUntil = segmentEnd;
+function isPositiveNumber(value) {
+  return Number.isFinite(value) && value > 0;
+}
+
+function cheaperWindow(cheapestSoFar, candidate) {
+  return cheapestSoFar === null || candidate.averageOre < cheapestSoFar.averageOre ? candidate : cheapestSoFar;
+}
+
+function windowStartingAt(intervals, startIndex, durationMs) {
+  const start = intervals[startIndex].start;
+  const end = new Date(start.getTime() + durationMs);
+  const windowIntervals = intervalsStartingBefore(intervals.slice(startIndex), end);
+  if (!coversWithoutGaps(windowIntervals, end)) {
+    return null;
   }
-  return coveredUntil === windowEnd ? weightedSum / durationMs : null;
+  return { start, end, averageOre: weightedAverageOre(windowIntervals, start, end) };
+}
+
+function intervalsStartingBefore(intervals, end) {
+  const firstAfterEnd = intervals.findIndex((interval) => interval.start >= end);
+  return firstAfterEnd === -1 ? intervals : intervals.slice(0, firstAfterEnd);
+}
+
+function coversWithoutGaps(windowIntervals, end) {
+  const isContinuous = windowIntervals.every(
+    (interval, index) => index === 0 || interval.start.getTime() === windowIntervals[index - 1].end.getTime(),
+  );
+  return isContinuous && windowIntervals.at(-1).end >= end;
+}
+
+function weightedAverageOre(windowIntervals, start, end) {
+  const weightedSum = windowIntervals.reduce((sum, interval) => {
+    const usedMs = Math.min(interval.end.getTime(), end.getTime()) - interval.start.getTime();
+    return sum + usedMs * interval.orePerKwh;
+  }, 0);
+  return weightedSum / (end.getTime() - start.getTime());
 }
 
 /**
  * Groups intervals by clock hour and returns the time-weighted average
  * price per hour. Swedish UTC offsets are whole hours, so UTC hours and
  * Swedish hours line up.
- * @param {Array<{ start: Date, end: Date, orePerKwh: number }>} intervals Sorted by start.
- * @returns {Array<{ start: Date, end: Date, orePerKwh: number }>}
+ * @param {PriceInterval[]} intervals Sorted by start.
+ * @returns {PriceInterval[]}
  */
 export function aggregateHourly(intervals) {
   const groups = new Map();
@@ -196,12 +223,49 @@ function isSameDate(a, b) {
 }
 
 /**
+ * Describes how each bar in the price chart is drawn.
+ * @param {PriceInterval[]} hours One interval per hour, sorted by start.
+ * @param {PriceWindow | null} cheapestWindow
+ * @param {Date} now
+ * @returns {Array<{ interval: PriceInterval, heightRatio: number, isPast: boolean,
+ *   isCheapest: boolean, isNewDay: boolean, hourLabel: string }>} hourLabel is "" on unlabelled bars.
+ */
+export function toChartBars(hours, cheapestWindow, now) {
+  const maxOre = Math.max(0, ...hours.map((hour) => hour.orePerKwh));
+  return hours.map((hour, index) => ({
+    interval: hour,
+    heightRatio: barHeightRatio(hour.orePerKwh, maxOre),
+    isPast: hour.end <= now,
+    isCheapest: cheapestWindow !== null && overlaps(hour, cheapestWindow),
+    isNewDay: index > 0 && !isSameStockholmDay(hour.start, hours[index - 1].start),
+    hourLabel: index % HOUR_LABEL_EVERY === 0 ? formatHour(hour.start) : '',
+  }));
+}
+
+function barHeightRatio(orePerKwh, maxOre) {
+  if (maxOre <= 0) {
+    return MIN_BAR_RATIO;
+  }
+  return Math.max(MIN_BAR_RATIO, orePerKwh / maxOre);
+}
+
+/**
  * Formats a price in öre/kWh as a whole number.
  * @param {number} orePerKwh
  * @returns {string} E.g. "48".
  */
 export function formatOre(orePerKwh) {
-  return String(Math.round(orePerKwh) || 0);
+  const rounded = Math.round(orePerKwh);
+  return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+/**
+ * Formats the clock hour of an instant in Swedish time.
+ * @param {Date} instant
+ * @returns {string} E.g. "02".
+ */
+export function formatHour(instant) {
+  return HOUR_FORMAT.format(instant);
 }
 
 /**
