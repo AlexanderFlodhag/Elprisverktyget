@@ -1,4 +1,12 @@
-import { formatDay, formatDuration, formatOre, formatTime, isSameStockholmDay, overlaps } from './prices.js';
+import {
+  formatDay,
+  formatDuration,
+  formatOre,
+  formatTime,
+  isSameStockholmDay,
+  overlaps,
+  TOMORROW_STATUS,
+} from './prices.js';
 
 const AREA_NAMES = {
   SE1: 'Luleå',
@@ -106,11 +114,11 @@ export function renderError(message) {
 /**
  * Shows the cheapest start time, or why there is none.
  * @param {{ start: Date, end: Date, averageOre: number } | null} cheapest
- * @param {{ durationMinutes: number, tomorrowAvailable: boolean, now: Date }} context
+ * @param {{ durationMinutes: number, tomorrowStatus: string, now: Date }} context
  */
-export function renderCheapestWindow(cheapest, { durationMinutes, tomorrowAvailable, now }) {
+export function renderCheapestWindow(cheapest, { durationMinutes, tomorrowStatus, now }) {
   if (cheapest === null) {
-    showResult(createElement('p', 'result-detail', noWindowMessage(durationMinutes, tomorrowAvailable)));
+    showResult(createElement('p', 'result-detail', noWindowMessage(durationMinutes, tomorrowStatus)));
     return;
   }
   showResult(
@@ -124,11 +132,21 @@ export function renderCheapestWindow(cheapest, { durationMinutes, tomorrowAvaila
   );
 }
 
-function noWindowMessage(durationMinutes, tomorrowAvailable) {
+const NO_WINDOW_HINTS = {
+  [TOMORROW_STATUS.AVAILABLE]: 'Välj en kortare tid.',
+  [TOMORROW_STATUS.PENDING]: 'Välj en kortare tid, eller vänta tills morgondagens priser publiceras runt kl 13.',
+  [TOMORROW_STATUS.FAILED]: 'Välj en kortare tid, eller ladda om sidan för att försöka hämta morgondagens priser igen.',
+};
+
+const TOMORROW_STATUS_MESSAGES = {
+  [TOMORROW_STATUS.AVAILABLE]: 'Morgondagens priser är med i diagrammet.',
+  [TOMORROW_STATUS.PENDING]: 'Morgondagens priser publiceras normalt runt kl 13.',
+  [TOMORROW_STATUS.FAILED]: 'Morgondagens priser kunde inte hämtas just nu. Ladda om sidan för att försöka igen.',
+};
+
+function noWindowMessage(durationMinutes, tomorrowStatus) {
   const base = `Det finns inte tillräckligt med kommande priser för att köra i ${formatDuration(durationMinutes)}.`;
-  return tomorrowAvailable
-    ? `${base} Välj en kortare tid.`
-    : `${base} Välj en kortare tid, eller vänta tills morgondagens priser publiceras runt kl 13.`;
+  return `${base} ${NO_WINDOW_HINTS[tomorrowStatus]}`;
 }
 
 function capitalize(text) {
@@ -179,11 +197,9 @@ function barRatio(orePerKwh, maxOre) {
 }
 
 /**
- * Tells the user whether tomorrow's prices are included.
- * @param {boolean} available
+ * Tells the user whether tomorrow's prices are included, pending or failed.
+ * @param {string} status One of TOMORROW_STATUS.
  */
-export function renderTomorrowStatus(available) {
-  byId('tomorrow-status').textContent = available
-    ? 'Morgondagens priser är med i diagrammet.'
-    : 'Morgondagens priser publiceras normalt runt kl 13.';
+export function renderTomorrowStatus(status) {
+  byId('tomorrow-status').textContent = TOMORROW_STATUS_MESSAGES[status];
 }

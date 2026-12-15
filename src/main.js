@@ -8,6 +8,7 @@ import {
   normalizeIntervals,
   PRICE_AREAS,
   stockholmDate,
+  TOMORROW_STATUS,
 } from './prices.js';
 import {
   onSelectionChange,
@@ -27,30 +28,61 @@ const GENERIC_ERROR_MESSAGE = 'Något gick fel när elpriserna skulle visas. Lad
 const TODAY_MISSING_MESSAGE = 'Dagens elpriser finns inte tillgängliga just nu. Försök igen om en stund.';
 
 /**
- * Fetches today's prices, and tomorrow's if published, for one area.
+ * Fetches today's prices for one area.
+ * @param {{ year: number, month: number, day: number }} date
+ * @param {string} area
+ * @returns {Promise<Array<{ start: Date, end: Date, orePerKwh: number }>>}
+ * @throws {PriceApiError} If today's prices cannot be fetched or are not published.
+ */
+async function loadToday(date, area) {
+  const raw = await fetchDayPrices(date, area);
+  if (raw === null) {
+    throw new PriceApiError(TODAY_MISSING_MESSAGE);
+  }
+  return normalizeIntervals(raw);
+}
+
+/**
+ * Fetches tomorrow's prices for one area. Tomorrow is optional, so a
+ * failure is logged and reported as a status instead of thrown.
+ * @param {{ year: number, month: number, day: number }} date
+ * @param {string} area
+ * @returns {Promise<{ status: string, intervals: Array<{ start: Date, end: Date, orePerKwh: number }> }>}
+ */
+async function loadTomorrow(date, area) {
+  try {
+    const raw = await fetchDayPrices(date, area);
+    if (raw === null) {
+      return { status: TOMORROW_STATUS.PENDING, intervals: [] };
+    }
+    return { status: TOMORROW_STATUS.AVAILABLE, intervals: normalizeIntervals(raw) };
+  } catch (error) {
+    console.error(error);
+    return { status: TOMORROW_STATUS.FAILED, intervals: [] };
+  }
+}
+
+/**
+ * Fetches today's prices, and tomorrow's if available, for one area.
  * @param {string} area
  * @param {Date} now
- * @returns {Promise<{ intervals: Array<{ start: Date, end: Date, orePerKwh: number }>, tomorrowAvailable: boolean }>}
+ * @returns {Promise<{ intervals: Array<{ start: Date, end: Date, orePerKwh: number }>, tomorrowStatus: string }>}
  * @throws {PriceApiError} If today's prices cannot be fetched.
  */
 async function loadPrices(area, now) {
   const today = stockholmDate(now);
-  const [todayRaw, tomorrowRaw] = await Promise.all([
-    fetchDayPrices(today, area),
-    fetchDayPrices(nextDate(today), area),
+  const [todayIntervals, tomorrow] = await Promise.all([
+    loadToday(today, area),
+    loadTomorrow(nextDate(today), area),
   ]);
-  if (todayRaw === null) {
-    throw new PriceApiError(TODAY_MISSING_MESSAGE);
-  }
-  const tomorrow = tomorrowRaw === null ? null : normalizeIntervals(tomorrowRaw);
-  return { intervals: mergeDays(normalizeIntervals(todayRaw), tomorrow), tomorrowAvailable: tomorrow !== null };
+  return { intervals: mergeDays(todayIntervals, tomorrow.intervals), tomorrowStatus: tomorrow.status };
 }
 
-function showPrices({ intervals, tomorrowAvailable }, durationMinutes, now) {
+function showPrices({ intervals, tomorrowStatus }, durationMinutes, now) {
   const cheapest = findCheapestWindow(intervals, durationMinutes, now);
-  renderCheapestWindow(cheapest, { durationMinutes, tomorrowAvailable, now });
+  renderCheapestWindow(cheapest, { durationMinutes, tomorrowStatus, now });
   renderPriceChart(aggregateHourly(intervals), cheapest, now);
-  renderTomorrowStatus(tomorrowAvailable);
+  renderTomorrowStatus(tomorrowStatus);
 }
 
 function toUserMessage(error) {

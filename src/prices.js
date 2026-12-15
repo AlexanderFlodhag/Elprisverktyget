@@ -6,6 +6,13 @@ const ORE_PER_SEK = 100;
 /** Swedish electricity price areas, north to south. */
 export const PRICE_AREAS = ['SE1', 'SE2', 'SE3', 'SE4'];
 
+/** Whether tomorrow's prices are included, not published yet, or could not be fetched. */
+export const TOMORROW_STATUS = Object.freeze({
+  AVAILABLE: 'available',
+  PENDING: 'pending',
+  FAILED: 'failed',
+});
+
 /** Selectable run times in minutes: 15 min, 30 min, then 1–8 hours. */
 export const DURATION_OPTIONS = [15, 30, ...Array.from({ length: 8 }, (_, index) => (index + 1) * 60)];
 
